@@ -21,3 +21,15 @@ label { font-size: 14px; font-weight: 600; margin-bottom: -6px; }
 table.records { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.records th, table.records td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e3e7ee; }
 table.records th { font-weight: 600; }
+
+.container.wide { max-width: 960px; }
+.topbar { flex-wrap: wrap; gap: 8px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.muted { color: #6b7280; font-size: 13px; margin: 4px 0 0; }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 8px; }
+.summary { display: flex; gap: 16px; flex-wrap: wrap; font-size: 14px; }
+.table-wrap { overflow-x: auto; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #e6f4ee; color: #047857; }
+.badge.late { background: #fdf3e1; color: #8a5a00; }
+.badge.ended { background: #eceff3; color: #4b5563; }

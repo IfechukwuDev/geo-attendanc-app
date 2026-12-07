@@ -1,58 +1,131 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../api";
 import { getUser, logout } from "../auth";
+
+const SETTINGS_KEY = "geoattend_dashboard_settings";
+
+function readSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+const formatTime = (value) =>
+  new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export default function LecturerDashboard() {
   const navigate = useNavigate();
   const user = getUser();
 
   const [courses, setCourses] = useState([]);
-  const [courseId, setCourseId] = useState("");
-  const [radius, setRadius] = useState(15);
-  const [duration, setDuration] = useState(10);
+  const [courseId, setCourseId] = useState(() => readSettings().courseId || "");
+  const [radius, setRadius] = useState(() => readSettings().radius ?? 15);
+  const [duration, setDuration] = useState(() => readSettings().duration ?? 10);
   const [session, setSession] = useState(null);
   const [records, setRecords] = useState([]);
   const [error, setError] = useState("");
+  const [pageError, setPageError] = useState("");
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const [newCode, setNewCode] = useState("");
   const [newTitle, setNewTitle] = useState("");
   const [courseMsg, setCourseMsg] = useState("");
   const [courseError, setCourseError] = useState("");
-  const [refresh, setRefresh] = useState(0);
 
   const sessionId = session?.id;
+  const expired = session ? new Date(session.expires_at).getTime() <= now : false;
+
+  const clearLocalState = () => {
+    try {
+      localStorage.removeItem(SETTINGS_KEY);
+    } catch {
+      // ignore
+    }
+  };
 
   const handleLogout = () => {
     logout();
+    clearLocalState();
     navigate("/login", { replace: true });
   };
 
-  // Load the lecturer's courses
+  const handleAuthError = useCallback(
+    (err) => {
+      if (err.response?.status === 401) {
+        logout();
+        try {
+          localStorage.removeItem(SETTINGS_KEY);
+        } catch {
+          // ignore
+        }
+        navigate("/login", { replace: true });
+        return true;
+      }
+      return false;
+    },
+    [navigate]
+  );
+
+  // Fetch courses and the lecturer's current open session from the backend
+  const loadData = useCallback(async () => {
+    const [coursesRes, activeRes] = await Promise.all([
+      api.get("/courses"),
+      api.get("/sessions/active"),
+    ]);
+    return { courses: coursesRes.data, session: activeRes.data.session };
+  }, []);
+
+  const applyData = useCallback((data) => {
+    setCourses(data.courses);
+    setCourseId((current) => {
+      const stillExists = data.courses.some((c) => String(c.id) === String(current));
+      if (stillExists) return current;
+      return data.courses.length > 0 ? data.courses[0].id : "";
+    });
+    setSession(data.session);
+    if (!data.session) setRecords([]);
+    setLastUpdated(new Date());
+  }, []);
+
+  // Restore everything on first load and after every page refresh
   useEffect(() => {
     let ignore = false;
-    const fetchCourses = async () => {
-      try {
-        const { data } = await api.get("/courses");
-        if (ignore) return;
-        setCourses(data);
-        setCourseId((current) => current || (data.length > 0 ? data[0].id : ""));
-      } catch (err) {
-        if (err.response?.status === 401) {
-          logout();
-          navigate("/login", { replace: true });
-        }
-      }
-    };
-    fetchCourses();
+    loadData()
+      .then((data) => {
+        if (!ignore) applyData(data);
+      })
+      .catch((err) => {
+        if (!ignore) handleAuthError(err);
+      });
     return () => {
       ignore = true;
     };
-  }, [refresh, navigate]);
+  }, [loadData, applyData, handleAuthError]);
 
-  // Live sign-in list: check for new sign-ins every 5 seconds
+  // Remember the form settings across refreshes
+  useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ courseId, radius, duration }));
+    } catch {
+      // ignore
+    }
+  }, [courseId, radius, duration]);
+
+  // Keep the clock moving so the session shows as ended when time runs out
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Live sign-in list: check for new sign-ins every 5 seconds while the session is open
   useEffect(() => {
     if (!sessionId) return;
     let ignore = false;
@@ -62,17 +135,41 @@ export default function LecturerDashboard() {
         const { data } = await api.get(`/sessions/${sessionId}/records`);
         if (!ignore) setRecords(data.records);
       } catch {
-        // ignore temporary errors, we will try again in 5 seconds
+        // try again on the next tick
       }
     };
 
     fetchRecords();
-    const timer = setInterval(fetchRecords, 5000);
+    const timer = expired ? null : setInterval(fetchRecords, 5000);
     return () => {
       ignore = true;
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
     };
-  }, [sessionId]);
+  }, [sessionId, expired]);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    setPageError("");
+    try {
+      const data = await loadData();
+      applyData(data);
+      if (data.session) {
+        const res = await api.get(`/sessions/${data.session.id}/records`);
+        setRecords(res.data.records);
+      }
+      setNow(Date.now());
+    } catch (err) {
+      if (!handleAuthError(err)) {
+        setPageError("Could not refresh. Check your connection and try again.");
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const goToRecords = () => {
+    navigate(session ? `/lecturer/records?session=${session.id}` : "/lecturer/records");
+  };
 
   const handleAddCourse = async (e) => {
     e.preventDefault();
@@ -83,9 +180,12 @@ export default function LecturerDashboard() {
       setNewCode("");
       setNewTitle("");
       setCourseMsg("Course added");
-      setRefresh((r) => r + 1);
+      const data = await loadData();
+      applyData(data);
     } catch (err) {
-      setCourseError(err.response?.data?.message || "Could not add course");
+      if (!handleAuthError(err)) {
+        setCourseError(err.response?.data?.message || "Could not add course");
+      }
     }
   };
 
@@ -111,10 +211,19 @@ export default function LecturerDashboard() {
             radius,
             durationMinutes: duration,
           });
+          const course = courses.find((c) => String(c.id) === String(courseId));
           setRecords([]);
-          setSession({ ...data, accuracy: Math.round(position.coords.accuracy) });
+          setNow(Date.now());
+          setSession({
+            ...data,
+            course_code: course?.course_code,
+            course_title: course?.course_title,
+            accuracy: Math.round(position.coords.accuracy),
+          });
         } catch (err) {
-          setError(err.response?.data?.message || "Could not start the session.");
+          if (!handleAuthError(err)) {
+            setError(err.response?.data?.message || "Could not start the session.");
+          }
         } finally {
           setLoading(false);
         }
@@ -146,11 +255,34 @@ export default function LecturerDashboard() {
     <div className="container">
       <div className="topbar">
         <h2>Lecturer Dashboard</h2>
-        <button className="small" onClick={handleLogout}>Logout</button>
+        <div className="actions">
+          <button
+            className="small"
+            onClick={handleRefresh}
+            disabled={refreshing}
+            aria-busy={refreshing}
+          >
+            {refreshing ? "Refreshing..." : "Refresh"}
+          </button>
+          <button className="small" onClick={goToRecords}>
+            Attendance Record
+          </button>
+          <button className="small" onClick={handleLogout}>
+            Log Out
+          </button>
+        </div>
       </div>
-      <p>Welcome, {user?.name}</p>
+      <p style={{ marginBottom: 0 }}>Welcome, {user?.name}</p>
+      <p className="muted" aria-live="polite">
+        {refreshing
+          ? "Refreshing..."
+          : lastUpdated
+          ? `Last updated ${formatTime(lastUpdated)}`
+          : "Loading..."}
+      </p>
+      {pageError && <p className="error">{pageError}</p>}
 
-      <form className="card" onSubmit={handleAddCourse}>
+      <form className="card" style={{ marginTop: 16 }} onSubmit={handleAddCourse}>
         <h3>Add a Course</h3>
         <input
           placeholder="Course code (e.g. CSC 301)"
@@ -196,15 +328,26 @@ export default function LecturerDashboard() {
 
         {session && (
           <div className="info">
-            <p><strong>Session started</strong></p>
+            <p>
+              <strong>
+                {session.course_code
+                  ? `${session.course_code} - ${session.course_title}`
+                  : "Session"}
+              </strong>{" "}
+              <span className={`badge ${expired ? "ended" : ""}`}>
+                {expired ? "Ended" : "Active"}
+              </span>
+            </p>
             <p>Share this link with your students:</p>
             <p style={{ wordBreak: "break-all" }}>{link}</p>
             <button className="small" onClick={handleCopy}>
               {copied ? "Copied!" : "Copy link"}
             </button>
             <p>Radius: {session.radius_allowed} m</p>
-            <p>Expires: {new Date(session.expires_at).toLocaleTimeString()}</p>
-            <p>Your location accuracy: about {session.accuracy} m</p>
+            <p>Expires: {formatTime(session.expires_at)}</p>
+            {session.accuracy !== undefined && (
+              <p>Your location accuracy: about {session.accuracy} m</p>
+            )}
           </div>
         )}
       </div>

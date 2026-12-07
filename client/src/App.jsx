@@ -2,6 +2,7 @@ import { Routes, Route, Navigate } from "react-router-dom";
 import Login from "./pages/Login";
 import ForgotPassword from "./pages/ForgotPassword";
 import LecturerDashboard from "./pages/LecturerDashboard";
+import AttendanceRecords from "./pages/AttendanceRecords";
 import StudentSignIn from "./pages/StudentSignIn";
 import StudentHome from "./pages/StudentHome";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -25,6 +26,14 @@ export default function App() {
         element={
           <ProtectedRoute role="lecturer">
             <LecturerDashboard />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/lecturer/records"
+        element={
+          <ProtectedRoute role="lecturer">
+            <AttendanceRecords />
           </ProtectedRoute>
         }
       />

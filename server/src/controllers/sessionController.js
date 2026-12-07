@@ -46,7 +46,87 @@ exports.createSession = async (req, res) => {
   }
 };
 
-// Lecturer views who has signed in to a session
+// Lecturer's current open session (used to restore the dashboard after a refresh)
+exports.getActiveSession = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT s.id, s.token, s.latitude, s.longitude, s.radius_allowed,
+              s.created_at, s.expires_at, c.course_code, c.course_title
+       FROM attendance_sessions s
+       JOIN courses c ON c.id = s.course_id
+       WHERE s.lecturer_id = $1 AND s.is_active = true AND s.expires_at > NOW()
+       ORDER BY s.created_at DESC
+       LIMIT 1`,
+      [req.user.id]
+    );
+    res.json({ session: result.rows[0] || null });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Server error. Please try again." });
+  }
+};
+
+// All of the lecturer's sessions (lectures) with how many students signed in
+exports.getMySessions = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT s.id, s.created_at, s.expires_at, s.is_active, s.radius_allowed,
+              c.id AS course_id, c.course_code, c.course_title,
+              COUNT(r.id)::int AS attendee_count
+       FROM attendance_sessions s
+       JOIN courses c ON c.id = s.course_id
+       LEFT JOIN attendance_records r ON r.session_id = s.id
+       WHERE s.lecturer_id = $1
+       GROUP BY s.id, c.id
+       ORDER BY s.created_at DESC
+       LIMIT 200`,
+      [req.user.id]
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Server error. Please try again." });
+  }
+};
+
+// Attendance records across lectures, optionally filtered by session and/or course
+exports.getAllRecords = async (req, res) => {
+  try {
+    const { sessionId, courseId } = req.query;
+    const params = [req.user.id];
+    let where = "s.lecturer_id = $1";
+
+    if (sessionId && Number.isInteger(Number(sessionId))) {
+      params.push(Number(sessionId));
+      where += ` AND s.id = $${params.length}`;
+    }
+    if (courseId && Number.isInteger(Number(courseId))) {
+      params.push(Number(courseId));
+      where += ` AND c.id = $${params.length}`;
+    }
+
+    const result = await pool.query(
+      `SELECT r.id, r.timestamp, r.status, r.distance_metres,
+              u.name, u.id_number,
+              s.id AS session_id, s.created_at AS session_date,
+              c.id AS course_id, c.course_code, c.course_title
+       FROM attendance_records r
+       JOIN attendance_sessions s ON s.id = r.session_id
+       JOIN courses c ON c.id = s.course_id
+       JOIN users u ON u.id = r.student_id
+       WHERE ${where}
+       ORDER BY r.timestamp DESC
+       LIMIT 2000`,
+      params
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Server error. Please try again." });
+  }
+};
+
+// Lecturer views who has signed in to one session
 exports.getSessionRecords = async (req, res) => {
   try {
     const { id } = req.params;
