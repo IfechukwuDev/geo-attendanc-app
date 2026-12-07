@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate } from "react-router-dom";
 import Login from "./pages/Login";
+import ForgotPassword from "./pages/ForgotPassword";
 import LecturerDashboard from "./pages/LecturerDashboard";
 import StudentSignIn from "./pages/StudentSignIn";
 import StudentHome from "./pages/StudentHome";
@@ -18,6 +19,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Home />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route
         path="/lecturer"
         element={

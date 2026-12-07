@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useNavigate, useLocation, Link } from "react-router-dom";
 import api from "../api";
 import { saveAuth } from "../auth";
 
@@ -69,6 +69,12 @@ export default function Login() {
         <input name="password" type="password" placeholder="Password" value={form.password} onChange={handleChange} required />
 
         {error && <p className="error">{error}</p>}
+
+                {mode === "login" && (
+          <p className="switch" style={{ margin: 0 }}>
+            <Link to="/forgot-password">Forgot password?</Link>
+          </p>
+        )}
 
         <button type="submit" disabled={loading}>
           {loading ? "Please wait..." : mode === "login" ? "Login" : "Register"}

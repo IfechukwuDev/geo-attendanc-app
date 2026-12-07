@@ -81,3 +81,38 @@ exports.login = async (req, res) => {
     res.status(500).json({ message: "Server error. Please try again." });
   }
 };
+
+// Student or lecturer resets a forgotten password using ID number + email
+exports.resetPassword = async (req, res) => {
+  try {
+    const { idNumber, email, newPassword } = req.body;
+
+    if (!idNumber || !email || !newPassword) {
+      return res.status(400).json({ message: "All fields are required" });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: "Password must be at least 6 characters" });
+    }
+
+    const result = await pool.query(
+      "SELECT id FROM users WHERE id_number = $1 AND email = $2",
+      [idNumber.trim(), email.toLowerCase().trim()]
+    );
+
+    // Same message whether the ID or the email is wrong
+    if (result.rows.length === 0) {
+      return res.status(404).json({ message: "The details you entered do not match any account" });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await pool.query("UPDATE users SET password_hash = $1 WHERE id = $2", [
+      passwordHash,
+      result.rows[0].id,
+    ]);
+
+    res.json({ message: "Password reset successful. You can now log in." });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: "Server error. Please try again." });
+  }
+};
